@@ -183,14 +183,17 @@ function set_seeker(seeker::Function, easy::Easy)
     easy.seeker = seeker
 end
 
-function set_timeout(easy::Easy, timeout::Real)
+function timeout_milliseconds(timeout::Real)
     timeout > 0 ||
         throw(ArgumentError("timeout must be positive, got $timeout"))
     # 0 means no timeout, so round tiny timeouts up to 1 ms, and treat timeouts too
     # long for a `long` in milliseconds as none (libcurl rejects some in seconds)
-    timeout_ms = timeout ≤ typemax(Clong) ÷ 1000 ?
+    return timeout ≤ typemax(Clong) ÷ 1000 ?
         max(Clong(1), round(Clong, timeout * 1000)) : Clong(0)
-    setopt(easy, CURLOPT_TIMEOUT_MS, timeout_ms)
+end
+
+function set_timeout(easy::Easy, timeout::Real)
+    setopt(easy, CURLOPT_TIMEOUT_MS, timeout_milliseconds(timeout))
 end
 
 function add_header(easy::Easy, hdr::Union{String, SubString{String}})

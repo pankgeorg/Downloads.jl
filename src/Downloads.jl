@@ -300,6 +300,10 @@ end
 
 ## request API ##
 
+if Sys.KERNEL === :WASI
+    include("WASI.jl")
+end
+
 """
     request(url;
         [ input = <none>, ]
@@ -360,6 +364,12 @@ On Julia 1.15 and later, cancelling the scope in which `request` runs (which is
 what a `^C` in the REPL does) cancels an active transfer, and after cleaning up
 `request` throws a `CancellationRequest`, even if `throw` is false. Requests
 outside that scope can keep using the same downloader.
+
+On WASI browser hosts, HTTP(S) uses Fetch. The browser controls trust, proxies
+and exposed response headers. Curl easy hooks are unsupported, and progress
+callbacks receive `Int64` byte counts. Uploads use bounded `readbytes!` calls.
+An early reply leaves the input open, but cannot undo a read already in progress.
+Fetch cannot replay a streaming upload across redirects.
 """
 function request(
     url        :: AbstractString;
@@ -375,6 +385,10 @@ function request(
     downloader :: Union{Downloader, Nothing} = nothing,
     interrupt  :: Union{Nothing, Base.Event} = nothing,
 ) :: Union{Response, RequestError}
+    if Sys.KERNEL === :WASI && browser_http(url)
+        return browser_request(url, input, output, method, headers, timeout,
+                               progress, verbose, debug, throw, downloader, interrupt)
+    end
     if downloader === nothing
         @lock DOWNLOAD_LOCK begin
             downloader = DOWNLOADER[]
@@ -657,9 +671,9 @@ function join_task(task::Union{Task,Nothing})
     return
 end
 
-function p_func(progress::Function, input::ArgRead, output::ArgWrite)
-    hasmethod(progress, NTuple{4,Int}) && return progress
-    hasmethod(progress, NTuple{2,Int}) ||
+function p_func(progress::Function, input::ArgRead, output::ArgWrite, ::Type{T}=Int) where {T<:Integer}
+    hasmethod(progress, NTuple{4,T}) && return progress
+    hasmethod(progress, NTuple{2,T}) ||
         throw(ArgumentError("invalid progress callback"))
 
     input === devnull && output !== devnull &&
@@ -670,17 +684,17 @@ function p_func(progress::Function, input::ArgRead, output::ArgWrite)
     (dl_total, dl_now, ul_total, ul_now) ->
         progress(dl_total + ul_total, dl_now + ul_now)
 end
-p_func(progress::Nothing, input::ArgRead, output::ArgWrite) = nothing
+p_func(progress::Nothing, input::ArgRead, output::ArgWrite, ::Type{T}=Int) where {T<:Integer} = nothing
 
 arg_read_size(path::AbstractString) = filesize(path)
 arg_read_size(io::Base.GenericIOBuffer) = bytesavailable(io)
 arg_read_size(::Base.DevNull) = 0
 arg_read_size(::Any) = nothing
 
-function content_length(headers::Union{AbstractVector, AbstractDict})
+function content_length(headers::Union{AbstractVector, AbstractDict}, ::Type{T}=Int) where {T<:Integer}
     for (key, value) in headers
         if lowercase(key) == "content-length" && isa(value, AbstractString)
-            return tryparse(Int, value)
+            return tryparse(T, value)
         end
     end
     return nothing
