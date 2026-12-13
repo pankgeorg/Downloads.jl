@@ -89,9 +89,11 @@ function set_defaults(easy::Easy)
     setopt(easy, CURLOPT_LOW_SPEED_TIME, 20)
     setopt(easy, CURLOPT_LOW_SPEED_LIMIT, 1)
 
-    # ssh-related options
-    setopt(easy, CURLOPT_SSH_PRIVATE_KEYFILE, ssh_key_path())
-    setopt(easy, CURLOPT_SSH_PUBLIC_KEYFILE, ssh_pub_key_path())
+    # ssh-related options; libcurl knows them only when it has an SSH backend
+    if HAS_SSH
+        setopt(easy, CURLOPT_SSH_PRIVATE_KEYFILE, ssh_key_path())
+        setopt(easy, CURLOPT_SSH_PUBLIC_KEYFILE, ssh_pub_key_path())
+    end
     key_pass = something(ssh_key_pass(), C_NULL)
     setopt(easy, CURLOPT_KEYPASSWD, key_pass)
 end
@@ -107,7 +109,7 @@ function set_url(easy::Easy, url::Union{String, SubString{String}})
     Base.unsafe_convert(Cstring, url) # error checking
     setopt(easy, CURLOPT_URL, url)
     set_ssl_verify(easy, verify_host(url, "ssl"))
-    set_ssh_verify(easy, verify_host(url, "ssh"))
+    HAS_SSH && set_ssh_verify(easy, verify_host(url, "ssh"))
 end
 set_url(easy::Easy, url::AbstractString) = set_url(easy, String(url))
 
