@@ -301,6 +301,10 @@ end
 
 ## request API ##
 
+if Sys.KERNEL === :WASI
+    include("WASI.jl")
+end
+
 """
     request(url;
         [ input = <none>, ]
@@ -351,6 +355,10 @@ If the `interrupt` keyword argument is provided, it must be a `Base.Event` objec
 If the event is triggered while the request is in progress, the request will be
 cancelled and an error will be thrown. This can be used to interrupt a long
 running request, for example if the user wants to cancel a download.
+
+On WASI browser hosts, HTTP(S) uses Fetch. The browser controls trust, proxies
+and exposed response headers. Curl easy hooks are unsupported, and progress
+callbacks receive `Int64` byte counts.
 """
 function request(
     url        :: AbstractString;
@@ -366,6 +374,10 @@ function request(
     downloader :: Union{Downloader, Nothing} = nothing,
     interrupt  :: Union{Nothing, Base.Event} = nothing,
 ) :: Union{Response, RequestError}
+    if Sys.KERNEL === :WASI && browser_http(url)
+        return browser_request(url, input, output, method, headers, timeout,
+                               progress, verbose, debug, throw, downloader, interrupt)
+    end
     if downloader === nothing
         @lock DOWNLOAD_LOCK begin
             downloader = DOWNLOADER[]
@@ -520,9 +532,9 @@ end
 
 ## helper functions ##
 
-function p_func(progress::Function, input::ArgRead, output::ArgWrite)
-    hasmethod(progress, NTuple{4,Int}) && return progress
-    hasmethod(progress, NTuple{2,Int}) ||
+function p_func(progress::Function, input::ArgRead, output::ArgWrite, ::Type{T}=Int) where {T<:Integer}
+    hasmethod(progress, NTuple{4,T}) && return progress
+    hasmethod(progress, NTuple{2,T}) ||
         throw(ArgumentError("invalid progress callback"))
 
     input === devnull && output !== devnull &&
@@ -533,17 +545,17 @@ function p_func(progress::Function, input::ArgRead, output::ArgWrite)
     (dl_total, dl_now, ul_total, ul_now) ->
         progress(dl_total + ul_total, dl_now + ul_now)
 end
-p_func(progress::Nothing, input::ArgRead, output::ArgWrite) = nothing
+p_func(progress::Nothing, input::ArgRead, output::ArgWrite, ::Type{T}=Int) where {T<:Integer} = nothing
 
 arg_read_size(path::AbstractString) = filesize(path)
 arg_read_size(io::Base.GenericIOBuffer) = bytesavailable(io)
 arg_read_size(::Base.DevNull) = 0
 arg_read_size(::Any) = nothing
 
-function content_length(headers::Union{AbstractVector, AbstractDict})
+function content_length(headers::Union{AbstractVector, AbstractDict}, ::Type{T}=Int) where {T<:Integer}
     for (key, value) in headers
         if lowercase(key) == "content-length" && isa(value, AbstractString)
-            return tryparse(Int, value)
+            return tryparse(T, value)
         end
     end
     return nothing
